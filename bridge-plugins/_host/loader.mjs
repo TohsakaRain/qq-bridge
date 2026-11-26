@@ -74,6 +74,8 @@ export async function loadBridgePlugins({ dir, config = {}, log = () => {}, time
   const loaded = [];
   const registry = new Map(PLUGIN_EVENTS.map((e) => [e, []]));
   const mergedConfig = {};
+  /** 插件提供的能力：name → { plugin, fn } */
+  const services = new Map();
 
   for (const { id, file } of listPluginDirs(dir)) {
     let mod;
@@ -104,6 +106,11 @@ export async function loadBridgePlugins({ dir, config = {}, log = () => {}, time
       id,
       config: slice,
       events: PLUGIN_EVENTS,
+      /** 提供一个能力给别人用（比如 tts）。桥接侧通过 services(name) 取。 */
+      provide(name, fn) {
+        if (typeof fn !== 'function') throw new Error(`服务 ${name} 必须是函数`);
+        services.set(String(name), { plugin: id, fn });
+      },
       log: (...args) => log(`[plugin:${id}]`, ...args),
       /** 注册一个钩子；声明过的事件才允许注册。 */
       on(event, fn) {
@@ -152,14 +159,15 @@ export async function loadBridgePlugins({ dir, config = {}, log = () => {}, time
   }
 
   /** 异步事件；返回各插件的结果（失败的已被吞掉并计数）。 */
-  async function dispatch(event, payload = {}) {
+  async function dispatch(event, payload = {}, { timeoutMs: override = null } = {}) {
     if (!registry.has(event)) throw new Error(`未知事件 ${event}`);
     if (SYNC_EVENTS.has(event)) throw new Error(`${event} 是同步事件，用 injectLines()`);
+    const budget = Number(override) > 0 ? Number(override) : timeoutMs;
     const results = [];
     for (const { record, fn } of registry.get(event)) {
       if (!active(record)) continue;
       try {
-        const value = await withTimeout(Promise.resolve(fn(payload)), timeoutMs);
+        const value = await withTimeout(Promise.resolve(fn(payload)), budget);
         if (value !== undefined) results.push({ id: record.id, value });
       } catch (error) { fail(record, error, event); }
     }
@@ -180,6 +188,19 @@ export async function loadBridgePlugins({ dir, config = {}, log = () => {}, time
     })),
     injectLines,
     dispatch,
+    /** 取插件提供的能力（找不到就 null）。 */
+    services: (name) => services.get(String(name))?.fn ?? null,
+    /** 谁提供了什么（控制台用）。 */
+    serviceList: () => [...services].map(([name, v]) => ({ name, plugin: v.plugin })),
+    /**
+     * 让 message:incoming 的插件有机会改写这条消息的文本（语音转写用的就是这个）。
+     * 第一个返回 { replaceText } 的生效；超时预算比普通钩子大一档（转写要几秒）。
+     */
+    async incomingText(payload = {}, { timeoutMs: budget = 8000 } = {}) {
+      const results = await dispatch('message:incoming', payload, { timeoutMs: budget });
+      const hit = results.find((r) => r && typeof r.value?.replaceText === 'string');
+      return hit ? hit.value.replaceText : null;
+    },
     /** 控制台/自检用的一行摘要 */
     describe() {
       if (!loaded.length) return '（没有桥接插件）';

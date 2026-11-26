@@ -62,3 +62,31 @@ node bridge-plugins/_host/run-tests.mjs     # 宿主 + 所有插件
 node bridge-plugins/_host/loader.test.mjs   # 只跑宿主
 node bridge-plugins/time-sense/test.mjs     # 只跑一个插件
 ```
+
+## 额外：能力（不是事件）
+
+有些功能不是"在某一步插一句"，而是"桥接要调用你"，比如把文字合成语音：
+
+```js
+apply(api) {
+  api.provide('tts', async ({ text }) => ({ file: 'tts/x.mp3' }));
+}
+// 桥接侧：const tts = plugins.services('tts'); await tts({ text: '晚安' });
+```
+
+`services(name)` 找不到就是 `null`；`serviceList()` 能看谁提供了什么。
+
+## 额外：让我改这条消息的正文
+
+`message:incoming` 的返回值里带 `replaceText` 就会**替换**这条消息的文本（语音转写用的就是这个）：
+
+```js
+api.on('message:incoming', async ({ voicePath }) => {
+  if (!voicePath) return undefined;
+  return { replaceText: '（本地识别）我在呢' };
+});
+// 桥接侧：const text = await plugins.incomingText({ voicePath });  // 没有插件改写就是 null
+```
+
+第一个返回 `replaceText` 的生效；这个钩子的超时预算放宽到 8 秒（转写要几秒），
+普通钩子仍是 200ms。
