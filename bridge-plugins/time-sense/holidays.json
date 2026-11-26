@@ -1,5 +1,0 @@
-{
-  "source": "",
-  "note": "手写。years[年].holidays[YYYY-MM-DD]=节日名（放假）；years[年].workdays[YYYY-MM-DD]=原因（调休上班）。没有对应年份时插件降级为「只报星期」。来源请写进 source，别猜。",
-  "years": {}
-}

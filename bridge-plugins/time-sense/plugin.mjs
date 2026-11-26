@@ -20,12 +20,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const DATA_FILE = path.join(HERE, 'holidays.json');
+const BRIDGE_ROOT = path.resolve(HERE, '..', '..');
+/**
+ * 节假日数据跟「人格/情绪/承诺」放在同一个共享状态目录里（桥接的 persona.dir，
+ * 默认 <桥接>/../dsh-dfy-memory/state）。**插件不自带副本** —— 两份数据必然分叉。
+ */
+const DEFAULT_DATA = path.resolve(BRIDGE_ROOT, '..', 'dsh-dfy-memory', 'state', 'holidays.json');
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 const pad = (n) => String(n).padStart(2, '0');
 
 /** 读节假日表；文件不存在/坏了就返回空表（只报星期）。 */
-export function loadHolidays(file = DATA_FILE) {
+export function loadHolidays(file = DEFAULT_DATA) {
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
     const years = raw && typeof raw.years === 'object' ? raw.years : {};
@@ -79,14 +84,17 @@ export function formatNow(ms = Date.now(), table = null) {
   return `${info.date} 星期${info.weekday} ${pad(d.getHours())}:${pad(d.getMinutes())}（${statusText(info)}）`;
 }
 
+export { DEFAULT_DATA };
+
 export default {
   id: 'time-sense',
   hooks: ['inject'],
-  config: { enabled: true, prefix: '【时间感】' },
+  config: { enabled: true, prefix: '【时间感】', dataFile: '' },
   apply(api) {
-    const table = loadHolidays();
-    if (!table.ok) api.log('holidays.json 读不到，降级为「只报星期」');
-    else if (!Object.keys(table.years).length) api.log('holidays.json 里没有年份数据，降级为「只报星期」');
+    const file = api.config.dataFile || DEFAULT_DATA;
+    const table = loadHolidays(file);
+    if (!table.ok) api.log(`读不到 ${file}，降级为「只报星期」`);
+    else if (!Object.keys(table.years).length) api.log(`${file} 里没有年份数据，降级为「只报星期」`);
     api.on('inject', () => {
       if (api.config.enabled === false) return null;
       return `${api.config.prefix}现在 ${formatNow(Date.now(), table)}`;
