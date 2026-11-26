@@ -93,8 +93,8 @@ export default {
   apply(api) {
     const file = api.config.dataFile || DEFAULT_DATA;
     const table = loadHolidays(file);
-    if (!table.ok) api.log(`读不到 ${file}，降级为「只报星期」`);
-    else if (!Object.keys(table.years).length) api.log(`${file} 里没有年份数据，降级为「只报星期」`);
+    if (!table.ok) api.log('读不到 holidays.json，降级为「只报星期」');
+    else if (!Object.keys(table.years).length) api.log('holidays.json 里没有年份数据，降级为「只报星期」');
     api.on('inject', () => {
       if (api.config.enabled === false) return null;
       return `${api.config.prefix}现在 ${formatNow(Date.now(), table)}`;

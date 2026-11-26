@@ -24,6 +24,7 @@ import { mdToPlain, splitForQQ, truncateText, truncateTextTail } from './md-to-p
 import { SENSITIVE_RE } from './sensitive.js';
 import { looksLikeUnfinished } from './v2-wait.js';
 import { compactModelMessage, describeAge, sanitizeUntrustedText } from './qq-model-view.js';
+import { loadBridgePlugins } from '../bridge-plugins/_host/loader.mjs';
 import { safeFetchBuffer, looksLikeImageBuffer } from './safe-fetch.js';
 import { normalizeImageForModel } from './media-normalize.js';
 import { AUDIO_EXTS, cleanupTemp, describeAudio, formatBytes, formatDuration, inspectAudio, listAudioFiles, parseTargetKey, processAudioVolume, resolveAudioProcessing, resolveAudioSource, safeJoinLibrary } from './send-voice-lib.js';
@@ -63,6 +64,9 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
+
+/** 桥接侧插件（bridge-plugins/*）：加载在 main() 里；以后加功能只加目录，不改这里。 */
+let bridgePlugins = null;
 const STATE_DIR = path.join(ROOT, 'state');
 const STATE_FILE = path.join(STATE_DIR, 'sessions.json');
 const ROLE_STATE_FILE = path.join(STATE_DIR, 'current-role.json');
@@ -1480,6 +1484,19 @@ async function main() {
   hardenStateDirAcl();
   acquireLock();
   loadState();
+
+  // ── 桥接侧插件（通用接缝，不含任何业务逻辑）────────────────────────────
+  try {
+    bridgePlugins = await loadBridgePlugins({
+      dir: path.join(ROOT, 'bridge-plugins'),
+      config: cfg.plugins ?? {},
+      log: (message) => log(message),
+    });
+    log(`[plugins] ${bridgePlugins.describe()}`);
+  } catch (error) {
+    log(`[plugins] 加载失败（不影响主流程）：${error?.message ?? error}`);
+    bridgePlugins = null;
+  }
 
   // ── 群聊黑话/网络用语学习（slang） ──────────────────────────────────────
   let slangEntries = [];
@@ -10134,6 +10151,34 @@ async function main() {
   function startSocialLoop() {
     if (social.loopTimer) clearInterval(social.loopTimer);
     social.loopTimer = setInterval(socialLoopTick, 5000);
+
+  // ── 插件心跳（每 60 秒）：插件自己判断时机，返回 { wake } 就交给唤醒通道 ──
+  const PLUGIN_TICK_MS = 60_000;
+  async function runPluginTicks() {
+    if (!bridgePlugins || cfg.socialV2?.enabled === false) return;
+    if (currentMode !== 'reserved2' || socialV2.paused) return;
+    for (const key of [...socialV2.conversations.keys()]) {
+      try {
+        if (!isSessionAllowedInCurrentMode(key)) continue;
+        const st = getSocialV2State(key);
+        const lastUser = [...(Array.isArray(st.recentMessages) ? st.recentMessages : [])]
+          .reverse().find((m) => m && !m.isSelf);
+        const results = await bridgePlugins.dispatch('tick', {
+          key,
+          now: Date.now(),
+          lastUserAt: Number(lastUser?.time) || 0,
+          lastAiReplyAt: Number(st.lastAiReplyAt) || 0,
+          pendingThoughts: Array.isArray(st.pendingThoughts) ? st.pendingThoughts.length : 0,
+        });
+        const hit = results.find((r) => r && r.value && r.value.wake);
+        if (hit) void sendWakePromptV2(key, `plugin:${hit.value.wake.reason || hit.id}`);
+      } catch (error) {
+        log(`[plugins] tick ${key} 失败：${error?.message ?? error}`);
+      }
+    }
+  }
+  const pluginTickTimer = setInterval(() => { void runPluginTicks(); }, PLUGIN_TICK_MS);
+  pluginTickTimer.unref?.();
     social.loopTimer.unref?.();
   }
 
@@ -11229,7 +11274,17 @@ async function main() {
     const initialPromptLine = initialPromptText ? `${initialPromptText}\n\n` : '';
     // 时间感放在 base 的最末尾：紧接着就是【唤醒】原因与行动指令，位置最显眼。
     const timeSenseLine = buildTimeSenseLine(st);
-    const base = roleLine + identityLine + tokenLine + initialPromptLine + antiAiLine + proactiveLine + stickerLine + replyLine + statusLine + wakeLine + memoryLine + participationLine + preSleepLine + timeSenseLine;
+    let base = roleLine + identityLine + tokenLine + initialPromptLine + antiAiLine + proactiveLine + stickerLine + replyLine + statusLine + wakeLine + memoryLine + participationLine + preSleepLine + timeSenseLine;
+    // 插件注入（记忆/心情/时间感/承诺…由 bridge-plugins/* 自己提供；桥接不认识它们的内容）
+    if (bridgePlugins) {
+      try {
+        const who = key.startsWith('private:') ? key.slice('private:'.length) : key;
+        const extra = bridgePlugins.injectLines({ key, who, now: Date.now() }).join('\n\n');
+        if (extra) base += `${extra}\n\n`;
+      } catch (error) {
+        log(`[plugins] 注入失败（这一轮跳过）：${error?.message ?? error}`);
+      }
+    }
     // 唤醒原因里的那条消息本身多旧：`atMention@seq194` 这种形态能反查到原消息。
     const triggeredSeq = wakeReasonSeq(reason);
     const triggeredMsg = triggeredSeq ? findV2MessageBySeq(st, triggeredSeq) : null;
@@ -11272,6 +11327,11 @@ async function main() {
     if (!isSessionAllowedInCurrentMode(key)) {
       log(`[reserved2] 跳过唤醒 ${key}（${reason}）：会话已不在当前模式允许范围内`);
       return;
+    }
+    // 会话生命周期（首次引导唤醒 = 新会话/恢复）：让插件有机会作废自己的缓存
+    if (reason === 'bootstrap' && bridgePlugins) {
+      void bridgePlugins.dispatch('session:lifecycle', { key, kind: 'bootstrap' })
+        .catch((error) => log(`[plugins] session:lifecycle 失败：${error?.message ?? error}`));
     }
     const st = getSocialV2State(key);
     // 防重入：如果该会话已经有一个 DSH turn 在进行中（AI 正在思考/调用工具），

@@ -111,7 +111,8 @@ export async function loadBridgePlugins({ dir, config = {}, log = () => {}, time
         if (typeof fn !== 'function') throw new Error(`服务 ${name} 必须是函数`);
         services.set(String(name), { plugin: id, fn });
       },
-      log: (...args) => log(`[plugin:${id}]`, ...args),
+      // 宿主那边通常只收一个 string，所以这里自己拼好再交出去
+      log: (...args) => log(`[plugin:${id}] ` + args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')),
       /** 注册一个钩子；声明过的事件才允许注册。 */
       on(event, fn) {
         if (!PLUGIN_EVENTS.includes(event)) throw new Error(`未知事件 ${event}`);
