@@ -1,0 +1,64 @@
+# bridge-plugins —— 桥接侧插件
+
+> ⚠️ 和仓库根下的 `plugins/` **不是一回事**。
+> `plugins/` 是 **DSH bundle**（`qq-agent-presets` / `qq-mode-console`，靠 `package.json` 的 `dsh.bundle` 被 DSH 加载），
+> 桥接从来不读它。这里放的是**跑在桥接进程里**的插件。
+
+## 加一个新功能 = 新建一个目录
+
+```
+bridge-plugins/<id>/
+  plugin.mjs     ← 默认导出 { id, hooks, config, apply(api) }
+  test.mjs       ← 自己跑：node bridge-plugins/<id>/test.mjs
+  <数据文件>      ← 插件自己的数据放自己目录，不要塞桥接的 state/
+```
+
+`id` 必须与目录名一致，且形如 `kebab-case`（`[a-z][a-z0-9-]`）。
+
+```js
+export default {
+  id: 'my-thing',
+  hooks: ['inject'],                     // 只声明你要用的事件
+  config: { enabled: true },             // 默认值；config.json 的 plugins.<id> 会覆盖它
+  apply(api) {
+    api.on('inject', () => api.config.enabled ? '这一行会进注入' : null);
+  },
+};
+```
+
+## 五个事件（只有这五个）
+
+| 事件 | 何时 | 能做什么 | 谁在用 |
+|---|---|---|---|
+| `inject` | 每轮拼注入时 | 返回字符串或字符串数组，追加到注入。**必须同步** | time-sense / emotion / memory-injection |
+| `message:incoming` | 收到消息、决定回不回之前 | 旁听（返回 `{wake}` 可请求唤醒） | voices（语音转写） |
+| `tick` | 每 60 秒 | 判断时机，返回 `{wake:{reason}}` 叫她 | commitments / emotion |
+| `reply:after` | 消息发出去之后 | 记账、核对 | （以后） |
+| `session:lifecycle` | 会话建立/切换/压缩 | 让自己的缓存失效 | memory-injection |
+
+## 宿主给的能力（故意做窄）
+
+```js
+api.id       // 插件 id
+api.config   // 你自己那一片 config（默认值 + config.json 覆盖）
+api.log(...) // 带 [plugin:<id>] 前缀的日志
+api.on(event, fn)
+```
+
+**不给**：会话映射写权限、DSH 客户端、任意文件读写。要发消息/改会话的，提需求再加口子。
+
+## 隔离（比 API 更重要）
+
+- `apply` 抛错 → 该插件停用，其它照跑
+- 钩子抛错 → 跳过**这一坨**，不影响这一轮回消息
+- `inject` 返回 Promise → 视为违规，不收（热路径不许 async）
+- 异步钩子超过 `timeoutMs`（默认 200ms）→ 当次放弃
+- 连续失败 `disableAfter` 次（默认 5）→ 自动停用，日志只报一次
+
+## 跑测试
+
+```bash
+node bridge-plugins/_host/run-tests.mjs     # 宿主 + 所有插件
+node bridge-plugins/_host/loader.test.mjs   # 只跑宿主
+node bridge-plugins/time-sense/test.mjs     # 只跑一个插件
+```
