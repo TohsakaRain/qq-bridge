@@ -37,10 +37,10 @@ function readBridgeDshBase() {
 }
 
 /** 取一次注入块。失败就返回 { ok:false, reason }，不抛。 */
-export async function fetchPromptBlock(base, { timeoutMs = 400, fetchImpl = globalThis.fetch } = {}) {
+export async function fetchPromptBlock(base, { timeoutMs = 400, fetchImpl = globalThis.fetch, parts = '' } = {}) {
   if (!base) return { ok: false, reason: 'no-base' };
   if (typeof fetchImpl !== 'function') return { ok: false, reason: 'no-fetch' };
-  const url = `${base}${ROUTE}`;
+  const url = `${base}${ROUTE}${parts ? `?parts=${encodeURIComponent(parts)}` : ''}`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.max(50, Number(timeoutMs) || 400));
   try {
@@ -70,6 +70,8 @@ export default {
     /** 缓存多久刷一次（记忆块不会一秒一变） */
     refreshMs: 60 * 1000,
     timeoutMs: 400,
+    /** '' = 只取记忆；'all' = 让插件拼整块（日记/记忆/心情/承诺/时间感）；也可 'memory,mood' */
+    parts: '',
   },
   apply(api) {
     let cache = { text: '', at: 0, ok: false, reason: 'cold' };
@@ -78,7 +80,7 @@ export default {
     const baseOf = () => String(api.config.dshBase || '').trim().replace(/\/+$/, '') || readBridgeDshBase();
 
     const refresh = async (now = Date.now()) => {
-      const r = await fetchPromptBlock(baseOf(), { timeoutMs: api.config.timeoutMs });
+      const r = await fetchPromptBlock(baseOf(), { timeoutMs: api.config.timeoutMs, parts: api.config.parts });
       // ⚠️ 失败时**不能把 ok 改成 false** ——那等于把已经拿到的文本作废，
       // 一次抖动就会让她的记忆消失一整个刷新周期。失败只标 stale，文本留着。
       cache = r.ok
