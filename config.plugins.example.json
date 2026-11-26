@@ -1,0 +1,30 @@
+{
+  "memory-injection": {
+    "dshBase": "http://127.0.0.1:3080",
+    "parts": "all",
+    "refreshMs": 30000,
+    "timeoutMs": 600
+  },
+  "commitments": {
+    "enabled": true,
+    "minIntervalMs": 300000
+  },
+  "awakening": {
+    "enabled": true,
+    "hoursStart": 9,
+    "hoursEnd": 23,
+    "minSilentHours": 4,
+    "minGapMs": 7200000,
+    "dailyMax": 2,
+    "minIntervalMs": 60000
+  },
+  "emotion": {
+    "enabled": false
+  },
+  "time-sense": {
+    "enabled": false
+  },
+  "voices": {
+    "enabled": false
+  }
+}

@@ -90,3 +90,21 @@ api.on('message:incoming', async ({ voicePath }) => {
 
 第一个返回 `replaceText` 的生效；这个钩子的超时预算放宽到 8 秒（转写要几秒），
 普通钩子仍是 200ms。
+
+## 接到桥接的 config.json
+
+桥接启动时读 `config.json` 的 `plugins` 段（按插件 id 分片），每个插件拿到的就是自己那一片。
+仓库里有一份示例：`config.plugins.example.json`（只含 plugins 段，没有任何密钥），
+把它整段抄进 `config.json` 即可。
+
+各插件的配置含义：
+
+| 插件 | 关键项 | 说明 |
+|---|---|---|
+| `memory-injection` | `dshBase` / `parts` | `dshBase` 是 DSH 的地址；`parts: "all"` 表示让记忆插件一次拼整块（日记→记忆→心情→承诺→时间感）。留空则只取记忆。 |
+| `commitments` | `enabled` / `minIntervalMs` | 承诺到点提醒；默认 5 分钟查一次。 |
+| `awakening` | `hoursStart` / `hoursEnd` / `minSilentHours` / `dailyMax` | 主动找她的节奏。 |
+| `emotion` / `time-sense` | `enabled` | 这两块的内容已经含在 `memory-injection` 的整块里了，**默认关掉避免重复注入**；如果你不用整块、想让它们各自注入，就打开并关掉 `parts: "all"`。 |
+| `voices` | `enabled` | 语音转写/合成；需要先有"语音落盘"能力（当前上游还没有）。 |
+
+⚠️ `config.json` 本身不进版本库（有 token 和本机路径），示例文件里也没有任何密钥。
